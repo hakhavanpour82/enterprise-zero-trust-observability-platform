@@ -1,0 +1,87 @@
+---
+- name: Prepare OS and Prerequisites for K8s Cluster
+  hosts: k8s_cluster
+  become: true
+  tasks:
+    - name: Update apt cache and upgrade system packages
+      apt:
+        update_cache: yes
+        upgrade: dist
+
+    - name: Install required system tools
+      apt:
+        name:
+          - curl
+          - iptables
+          - socat
+          - conntrack
+        state: present
+
+- name: Deploy RKE2 Master Node
+  hosts: master
+  become: true
+  tasks:
+    - name: Create RKE2 config directory
+      file:
+        path: /etc/rancher/rke2
+        state: directory
+        mode: '0755'
+
+    - name: Configure RKE2 Master (Disable default CNI for Cilium)
+      copy:
+        dest: /etc/rancher/rke2/config.yaml
+        content: |
+          write-kubeconfig-mode: "0644"
+          cni: "canal"
+            #disable-kube-proxy: true
+          tls-san:
+            - "{{ ansible_host }}"
+
+    - name: Download and Install RKE2 Server Binary
+      shell: "curl -sfL https://get.rke2.io | sh -"
+      args:
+        creates: /usr/local/bin/rke2
+
+    - name: Enable and start RKE2 Server service
+      systemd:
+        name: rke2-server
+        state: started
+        enabled: yes
+
+    - name: Extract Cluster Registration Token
+      slurp:
+        src: /var/lib/rancher/rke2/server/node-token
+      register: rke2_token
+
+    - name: Save Token as Global Fact
+      set_fact:
+        cluster_token: "{{ rke2_token.content | b64decode | trim }}"
+
+- name: Deploy RKE2 Worker Nodes
+  hosts: workers
+  become: true
+  tasks:
+    - name: Create RKE2 config directory on workers
+      file:
+        path: /etc/rancher/rke2
+        state: directory
+        mode: '0755'
+
+    - name: Configure RKE2 Worker Agent
+      copy:
+        dest: /etc/rancher/rke2/config.yaml
+        content: |
+          server: "https://{{ hostvars['k8s-master']['ansible_host'] }}:9345"
+          token: "{{ hostvars['k8s-master']['cluster_token'] }}"
+
+    - name: Download and Install RKE2 Agent Binary
+      shell: "curl -sfL https://get.rke2.io | INSTALL_RKE2_TYPE='agent' sh -"
+      args:
+        creates: /usr/local/bin/rke2
+
+    - name: Enable and start RKE2 Agent service
+      systemd:
+        name: rke2-agent
+        state: started
+        enabled: yes
+

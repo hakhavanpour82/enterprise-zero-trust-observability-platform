@@ -1,0 +1,15 @@
+# Terraform internal files
+.terraform/
+*.tfstate
+*.tfstate.backup
+.terraform.lock.hcl
+
+# Sensitive variables
+*.tfvars
+*.tfvars.json
+
+# System files
+.DS_Store
+.idea/
+.vscode/
+
